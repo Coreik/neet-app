@@ -35,6 +35,35 @@ Builds a quote for a custom bathroom package and outputs it as a PDF. It runs on
 
 Run locally: open `index.html` (admin). Add `?mode=customer` to the address to see the shopper view.
 
+## Package pricing (default)
+
+Each bathroom is priced like corebath.in:
+
+| Package | Price | Fixtures |
+|---|---|---|
+| Core Essential | ₹1,45,000 | Cera |
+| Core Signature | ₹2,20,000 | Jaquar |
+| Core Luxe | ₹3,00,000 | Grohe |
+
+These cover a standard bathroom: 8 × 5 ft (40 sq ft), tiles to 8 ft. On top of the package price:
+- **Size extra:** the real extra civil cost of a larger room (demolition, waterproofing, tiles, laying), at your rates. Smaller rooms get no reduction.
+- **Extra plumbing:** more points or fixtures than the package has.
+- **Upgrades:** parts are compared in groups against the package's own parts (WC + cistern, basin + mixer + waste, diverter + body + shower, health faucet, valves, drains). Dearer choices add the difference; cheaper ones give no reduction.
+- **Add-ons:** charged with their installation. Core Luxe already includes the vanity and glass enclosure.
+- **Project charges:** consumables and project management percentages apply only to the extra work and upgrades.
+
+There is no GST. Totals are in whole rupees.
+
+All of this is editable under Rates & settings → Packages. "Itemised" pricing (add up every line) is still available there.
+
+**Prices lock on the first PDF.** A quote's product prices and rates are frozen when you first download its PDF, so a sent estimate never changes when the sheet or rates change later. "Use today's prices" in the estimate box re-prices it.
+
+**Two PDFs:**
+- the full estimate (per bathroom: package & changes, fixture list, add-ons; then terms)
+- a 1-page summary
+
+Both carry clickable corebath.in and WhatsApp 99450 39109 links.
+
 ## Several bathrooms in one quote
 
 The bar above the tabs lists the bathrooms in the quote. **+ Add bathroom** starts a new one with the same size and package as the one you're on, and **Copy this bathroom** duplicates it with all its fixtures and add-ons. Click a bathroom to edit it: each has its own name, size, package, brands, fixtures, concealed parts, add-ons and work-line edits.

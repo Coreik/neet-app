@@ -47,6 +47,7 @@
     this.root = root;
     this.mode = root.getAttribute("data-mode") === "customer" ? "customer" : "admin";
     this.catalog = CBQ.catalog;
+    this.bundled = (CBQ.catalog.products || []).slice();
     // Shop-wide overrides published as cbq-rates.js, then this device's own rate book (admin only)
     var shop = g.CBQ_RATES || {};
     this.cfg = E.deepMerge(CBQ.defaults, shop.settings || {});
@@ -75,7 +76,12 @@
 
   // ---------- Google Sheet ----------
   App.prototype.applySheet = function (data, fromCache) {
-    if (data.products && data.products.length) E.loadCatalog(this.catalog, data.products);
+    if (data.products && data.products.length) {
+      // products the sheet doesn't list yet (e.g. new rows in the product list) stay available
+      var have = {}; data.products.forEach(function (p) { have[p.id] = 1; });
+      var extra = (this.bundled || []).filter(function (p) { return !have[p.id]; });
+      E.loadCatalog(this.catalog, data.products.concat(extra));
+    }
     var cfg = E.deepMerge(this.baseCfg, data.settings || {});
     if (data.addons && data.addons.length) cfg.addons = data.addons;
     this.cfg = cfg;
@@ -112,9 +118,16 @@
     };
     q.bathrooms.forEach(function (b) { b.sections.forEach(function (sec) { push(multi ? b.name + " / " : "", sec); }); });
     q.projectSections.forEach(function (sec) { push("", sec); });
-    var allSecs = ["A", "B", "C", "D", "E"].map(function (id) {
-      return { id: id, title: q.sections.filter(function (x) { return x.id === id; })[0].title, total: q.bathrooms.reduce(function (t, b) { return t + b.sections.filter(function (x) { return x.id === id; })[0].total; }, 0) };
-    }).concat(q.projectSections.map(function (sec) { return { id: sec.id, title: sec.title, total: sec.total }; }));
+    var sumB = function (f) { return Math.round(q.bathrooms.reduce(function (t, b) { return t + f(b); }, 0) * 100) / 100; };
+    var allSecs = (q.mode === "package" ? [
+      { id: "A", title: "Package price", total: sumB(function (b) { return b.pkg.packagePrice; }) },
+      { id: "B", title: "Upgrades", total: sumB(function (b) { return b.pkg.upgrades; }) },
+      { id: "C", title: "Size extra", total: sumB(function (b) { return b.pkg.sizeExtra; }) },
+      { id: "D", title: "Extra plumbing", total: sumB(function (b) { return b.pkg.plumbExtra; }) },
+      { id: "E", title: "Add-ons", total: sumB(function (b) { return b.pkg.addonsTotal; }) },
+    ] : ["A", "B", "C", "D", "E"].map(function (id) {
+      return { id: id, title: q.sections.filter(function (x) { return x.id === id; })[0].title, total: sumB(function (b) { return b.itemSections.filter(function (x) { return x.id === id; })[0].total; }) };
+    })).concat(q.projectSections.map(function (sec) { return { id: sec.id, title: sec.title, total: sec.total }; }));
     return {
       action: "saveQuote",
       quote: {
@@ -309,7 +322,7 @@
       E.syncOut(st);
       var n = st.bathrooms.length + 1;
       var nb = act === "bath-copy" ? JSON.parse(JSON.stringify(st.bathrooms[st.activeBath])) : E.newBathroom(this.catalog, st, "");
-      nb.name = act === "bath-copy" ? (st.name + " (copy)") : "Bathroom " + n;
+      nb.name = act === "bath-copy" && !/^Bathroom \d+$/.test(st.name || "") ? (st.name + " (copy)") : "Bathroom " + n;
       st.bathrooms.push(nb);
       E.syncIn(st, st.bathrooms.length - 1);
       this.tab = "build";
@@ -320,11 +333,18 @@
       E.syncIn(st, Math.max(0, st.activeBath - 1));
     } else if (act === "reset-concealed") {
       delete st.concealed[arg];
-    } else if (act === "pdf") {
+    } else if (act === "pdf" || act === "pdf-summary") {
+      // the first PDF fixes this quote's prices, so the estimate you send never changes later
+      if (!st.priceLock) { E.syncOut(st); E.lockPrices(st, this.catalog, this.cfg); this.persist(); }
       var q = E.compute(st, this.catalog, this.cfg);
-      CBQ.pdf.generate(q, st, this.catalog, { mode: this.mode });
+      if (act === "pdf") CBQ.pdf.generate(q, st, this.catalog, { mode: this.mode });
+      else CBQ.pdf.summary(q, st, this.catalog, { mode: this.mode });
       if (this.sheet.url) this.saveToSheet(true);
+      this.render();
       return;
+    } else if (act === "unlock-prices") {
+      if (!this.confirmTwice(act)) return;
+      delete st.priceLock;
     } else if (act === "sheet-save") {
       this.saveToSheet(); return;
     } else if (act === "sheet-reload") {
@@ -572,7 +592,17 @@
     }).join("") + "</div>" +
       '<div class="cbq-allbrand"><span class="cbq-small">Set every fixture to one brand (keeps the tier):</span><div class="cbq-chips">' +
       idx.brands.map(function (b) { return '<button type="button" class="cbq-chip" data-act="all-brand" data-arg="' + esc(b) + '">' + esc(b) + "</button>"; }).join("") + "</div></div>";
-    return '<section class="cbq-card"><h3>Fixtures <small>mix and match brands: pick a brand for each item, then the model</small></h3>' + mixHtml +
+    var curB = q.bathrooms[q.activeBath], pkgCard = "";
+    if (q.mode === "package" && curB.pkg) {
+      var pk = (q.settings.packages || {})[curB.basePkg] || {};
+      var ups = curB.sections[0].lines.filter(function (l) { return l.kind !== "package"; });
+      pkgCard = '<section class="cbq-card cbq-pkgcard"><h3>' + esc(E.PKG_LABEL[curB.basePkg]) + " package " + rs(curB.pkg.packagePrice) + " <small>standard bathroom with " + esc(pk.brand || "") + " fixtures</small></h3>" +
+        '<p class="cbq-hint">Pick any fixtures below. Where your choice costs more than the package\u2019s, the difference is added; cheaper choices give no reduction.</p>' +
+        (ups.length ? '<table class="cbq-table"><tbody>' + ups.map(function (l) {
+          return "<tr><td>" + esc(l.desc) + (l.source === "estimate" ? ' <span class="cbq-tag est">EST</span>' : "") + '</td><td class="r b">' + rs(l.amount) + "</td></tr>";
+        }).join("") + "</tbody></table>" : '<p class="cbq-small">No upgrades or extras: this bathroom is at the package price.</p>') + "</section>";
+    }
+    return pkgCard + '<section class="cbq-card"><h3>Fixtures <small>mix and match brands: pick a brand for each item, then the model</small></h3>' + mixHtml +
       '<table class="cbq-table cbq-ftable"><thead><tr><th></th><th>Item</th><th>Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>' + rows + "</tbody></table></section>" +
       '<section class="cbq-card"><h3>Concealed &amp; connection parts <small>matched to the fixtures above</small></h3>' +
       '<p class="cbq-hint">Each in-wall part follows the brand and series of the fixture it connects to, so bodies, trims and finishes fit. Change one only if you know it is compatible.</p>' +
@@ -586,7 +616,7 @@
     var recs = q.recommendations.slice().sort(function (a, b) { return order[a.priority] - order[b.priority]; });
     var seen = {};
     var addonLine = {};
-    q.sections[4].lines.forEach(function (l) { addonLine[l.key] = l; });
+    (q.mode === "package" ? q.bathrooms[q.activeBath].sections[1] : q.sections[4]).lines.forEach(function (l) { addonLine[l.key] = l; });
     function card(addon, priority, reason) {
       seen[addon.key] = 1;
       var sel = st.addons[addon.key] || {}, on = !!sel.on, l = addonLine[addon.key];
@@ -652,7 +682,8 @@
         '<td class="r"><input class="cbq-rate" type="number" min="0" step="any" data-t="num" data-f="' + f + 'rate" value="' + esc(o.rate === undefined ? "" : o.rate) + '" placeholder="' + Math.round(l.auto.rate * 100) / 100 + '" aria-label="Rate"></td>' +
         '<td class="r b">' + (off ? "removed" : rs(l.amount)) + "</td></tr>";
     }
-    return '<section class="cbq-card"><h3>Works &amp; charges</h3><p class="cbq-hint">Change any line for this quote only. Leave a box empty to use the calculated value (shown in grey). Untick a line to remove it. To change a rate for every future quote, use Rates &amp; settings instead.</p></section>' +
+    var pkgNote = q.mode === "package" ? '<p class="cbq-hint"><b>Package pricing:</b> these civil and plumbing lines are not charged one by one. They are compared with the standard bathroom to work out the size extra and extra plumbing. Section G shows the charges on extra work.</p>' : "";
+    return '<section class="cbq-card"><h3>Works &amp; charges</h3>' + pkgNote + '<p class="cbq-hint">Change any line for this quote only. Leave a box empty to use the calculated value (shown in grey). Untick a line to remove it. To change a rate for every future quote, use Rates &amp; settings instead.</p></section>' +
       groups.map(function (g) {
         var lines = sec[g[0]].lines.concat(removed.filter(function (l) { return l.section === g[0]; }));
         return '<section class="cbq-card"><h3>' + g[0] + ". " + g[1] + ' <small>' + rs(sec[g[0]].total) + '</small></h3><p class="cbq-hint">' + g[2] + "</p>" +
@@ -670,7 +701,7 @@
   };
 
   App.prototype.tab_rates = function (q) {
-    var st = this.state, S = q.settings, self = this;
+    var st = this.state, S = q.settings, self = this, st0lock = !!st.priceLock;
     var sv = S.services, sc = S.siteCharges, pr = S.pricing;
     function num(label, path, val, step) { return field(label, "settings." + path, val, { type: "number", min: 0, step: step || "any" }); }
     var missing = E.unpriced(this.catalog, st);
@@ -694,8 +725,19 @@
       '<p class="cbq-hint">' + missing.length + " catalogue items have no price (“Get dealer quote”). Until you enter a rate, the quote uses an estimate from the same item in other brands and marks it EST. You have entered " + entered + " rate(s).</p>" +
       '<div class="cbq-row"><button class="cbq-btn" data-act="export-rates">Download cbq-rates.js (for Shopify)</button><button class="cbq-btn ghost" data-act="import">Import rates / quote</button><button class="cbq-btn ghost" data-act="export-json">Save this quote (.json)</button></div>' +
       '<div class="cbq-scroll"><table class="cbq-table"><thead><tr><th>Brand</th><th>Tier</th><th>Item</th><th class="r">Rate ₹</th></tr></thead><tbody>' + missingRows + "</tbody></table></div></section>" +
+      (st0lock ? '<section class="cbq-card cbq-lockcard"><b>This quote\u2019s prices are fixed.</b> Changes below apply to new quotes, or to this one after \u201CUse today\u2019s prices\u201D in the estimate box.</section>' : "") +
+      '<section class="cbq-card"><h3>Packages (corebath.in)</h3><p class="cbq-hint">Each bathroom starts at its package price for a standard bathroom. Larger rooms add the extra civil cost; dearer fixtures add the difference against the package brand below; cheaper swaps give no reduction.</p><div class="cbq-grid">' +
+      select("Pricing", "settings.pricing.mode", pr.mode || "package", [["package", "Package price + changes"], ["itemised", "Itemised (add up every line)"]]) +
+      E.PKGS.map(function (p) {
+        var pk = (S.packages || {})[p] || {};
+        return num(E.PKG_LABEL[p] + " price \u20B9", "packages." + p + ".price", pk.price) +
+          select(E.PKG_LABEL[p] + " fixtures brand", "settings.packages." + p + ".brand", pk.brand, E.index(self.catalog).brands.map(function (b) { return [b, b]; }));
+      }).join("") +
+      num("Standard length (ft)", "standardRoom.length", (S.standardRoom || {}).length, "0.25") + num("Standard width (ft)", "standardRoom.width", (S.standardRoom || {}).width, "0.25") +
+      num("Standard wall tiles to (ft)", "standardRoom.tileHeight", (S.standardRoom || {}).tileHeight, "0.5") +
+      "</div></section>" +
       '<section class="cbq-card"><h3>Pricing</h3><div class="cbq-grid">' +
-      num("Markup on product prices %", "pricing.productMarkupPct", pr.productMarkupPct) + num("GST %", "pricing.gstPct", pr.gstPct) + num("Round total to nearest ₹", "pricing.roundTo", pr.roundTo) +
+      num("Markup on product prices %", "pricing.productMarkupPct", pr.productMarkupPct) + num("Round total to nearest ₹", "pricing.roundTo", pr.roundTo) +
       "</div><h4>Tile allowance (₹/sqft, supply)</h4><div class=\"cbq-grid\">" +
       E.PKGS.map(function (p) { return num(E.PKG_LABEL[p], "tileAllowance." + p, S.tileAllowance[p]); }).join("") + "</div></section>" +
       '<section class="cbq-card"><h3>Civil &amp; plumbing rates</h3><div class="cbq-grid">' +
@@ -743,26 +785,43 @@
   };
 
   App.prototype.summary = function (q) {
-    var admin = this.mode === "admin", t = q.totals;
-    var multi = q.bathrooms.length > 1;
-    var rowsFor = multi ? q.bathrooms.map(function (b) { return { id: "", title: b.name + " (" + b.areas.floor + " sqft)", total: b.total }; }).concat(q.projectSections)
-      : q.sections;
+    var admin = this.mode === "admin", t = q.totals, pkgMode = q.mode === "package";
+    var multi = q.bathrooms.length > 1, cur = q.bathrooms[q.activeBath];
+    var rowsFor = [];
+    if (multi) q.bathrooms.forEach(function (b) { rowsFor.push({ title: b.name + " (" + b.areas.floor + " sq ft)", total: b.total }); });
+    else if (pkgMode) {
+      cur.sections[0].lines.forEach(function (l) {
+        rowsFor.push({ title: l.kind === "package" ? E.PKG_LABEL[cur.basePkg] + " package" : l.kind === "size" ? "Size extra" : l.kind === "plumbing" ? "Extra plumbing & fixing" : l.desc.split(":")[0] + (l.source === "estimate" ? " (EST)" : ""), total: l.amount });
+      });
+      if (cur.sections[1].total) rowsFor.push({ title: "Add-ons", total: cur.sections[1].total });
+    } else cur.sections.forEach(function (s) { rowsFor.push({ title: s.id + ". " + s.title.replace(/ \(matched.*\)$/, ""), total: s.total }); });
+    q.projectSections.forEach(function (s) { rowsFor.push({ title: s.title, total: s.total }); });
     var rows = rowsFor.filter(function (s) { return s.total > 0; }).map(function (s) {
-      return "<tr><td>" + (s.id ? s.id + ". " : "") + esc(s.title.replace(/ \(matched.*\)$/, "")) + '</td><td class="r">' + rs(s.total) + "</td></tr>";
+      return "<tr><td>" + esc(s.title) + '</td><td class="r">' + rs(s.total) + "</td></tr>";
     }).join("");
-    var warn = q.warnings.map(function (w) { return '<li>' + esc(w) + "</li>"; }).join("");
-    if (q.flags.estimated) warn += "<li>" + q.flags.estimated + " product rate(s) are estimates (EST)" + (admin ? "; enter your rates to firm up the quote." : " and will be confirmed after site visit.") + "</li>";
+    var warn = q.warnings.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("");
+    if (q.flags.estimated) warn += "<li>" + (pkgMode ? q.flags.estimated + " upgrade amount(s) use estimated product prices (EST)" : q.flags.estimated + " product rate(s) are estimates (EST)") + (admin ? ". Enter the real rates before sending this estimate." : " and will be confirmed after the site visit.") + "</li>";
+    // internal cost check: what the work costs at your rates, against what this quote charges
+    var check = "";
+    if (admin && pkgMode) {
+      check = '<div class="cbq-check-cost"><b>Cost check (internal)</b>' + q.bathrooms.map(function (b) {
+        var margin = b.total - b.itemisedTotal;
+        return "<div>" + esc(b.name) + ": itemised cost " + rs(b.itemisedTotal) + ' \u00B7 <span class="' + (margin < 0 ? "neg" : "pos") + '">' + (margin < 0 ? "loss " : "margin ") + rs(Math.abs(margin)) + "</span></div>";
+      }).join("") + '<div class="cbq-small">Itemised cost uses estimates where rates are missing. Not shown on the PDF.</div></div>';
+    }
+    var lock = this.state.priceLock;
+    var lockHtml = lock ? '<div class="cbq-lock">Prices fixed on ' + esc(new Date(lock.at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })) + ' for this quote. <button class="cbq-btn link" data-act="unlock-prices">' + this.label("unlock-prices", "Use today\u2019s prices", "Click again to re-price this quote") + "</button></div>" : "";
     var hasForm = !!document.getElementById("cbq-contact-form");
-    return '<aside class="cbq-side"><div class="cbq-sum"><h3>Your quote</h3><table>' + rows +
-      '<tr class="sub"><td>Subtotal</td><td class="r">' + rs(t.subtotal) + "</td></tr>" +
-      (t.discount ? '<tr><td>Discount</td><td class="r">−' + rs(t.discount) + "</td></tr>" : "") +
-      "<tr><td>GST " + t.gstPct + '%</td><td class="r">' + rs(t.gst) + "</td></tr>" +
+    return '<aside class="cbq-side"><div class="cbq-sum"><h3>Estimate</h3><table>' + rows +
+      (t.discount ? '<tr class="sub"><td>Subtotal</td><td class="r">' + rs(t.subtotal) + '</td></tr><tr><td>Discount</td><td class="r">\u2212' + rs(t.discount) + "</td></tr>" : "") +
+      (Math.abs(t.roundOff) >= 0.01 ? '<tr><td>Round off</td><td class="r">' + (t.roundOff < 0 ? "\u2212" : "") + rs(Math.abs(t.roundOff)) + "</td></tr>" : "") +
       '<tr class="grand"><td>Total</td><td class="r">' + rs(t.grand) + "</td></tr></table>" +
-      '<div class="cbq-small">' + (multi ? q.bathrooms.length + " bathrooms \u00B7 " + q.bathrooms.reduce(function (t, b) { return t + b.areas.floor; }, 0) + " sqft floor in all" : q.areas.floor + " sqft floor \u00B7 " + esc(E.mixLabel(this.state, this.catalog))) + "</div>" +
-      (warn ? '<ul class="cbq-warn">' + warn + "</ul>" : "") +
-      '<button class="cbq-btn big" data-act="pdf">Download PDF quote</button>' +
+      '<div class="cbq-small">' + (multi ? q.bathrooms.length + " bathrooms \u00B7 " + q.bathrooms.reduce(function (t, b) { return t + b.areas.floor; }, 0) + " sq ft floor in all" : q.areas.floor + " sq ft floor \u00B7 " + esc(cur.mix)) + "</div>" +
+      lockHtml + (warn ? '<ul class="cbq-warn">' + warn + "</ul>" : "") + check +
+      '<button class="cbq-btn big" data-act="pdf">Download full estimate (PDF)</button>' +
+      '<button class="cbq-btn" data-act="pdf-summary">Download 1-page summary (PDF)</button>' +
       '<button class="cbq-btn ghost" data-act="pdf-preview">Preview PDF</button>' +
-      (this.cfg.aiEndpoint ? '<button class="cbq-btn ghost" data-act="ai"' + (this.aiBusy ? " disabled" : "") + ">" + (this.aiBusy ? "Asking AI advisor…" : "AI review of this bathroom") + "</button>" : "") +
+      (this.cfg.aiEndpoint ? '<button class="cbq-btn ghost" data-act="ai"' + (this.aiBusy ? " disabled" : "") + ">" + (this.aiBusy ? "Asking AI advisor\u2026" : "AI review of this bathroom") + "</button>" : "") +
       (hasForm ? '<button class="cbq-btn ghost" data-act="send">Send to CoreBath for a site visit</button>' : "") +
       (this.sheet.url && admin ? '<button class="cbq-btn ghost" data-act="sheet-save"' + (this.sheetBusy ? " disabled" : "") + ">" + (this.sheetBusy || "Save quote to Google Sheet") + "</button>" : "") +
       (this.sheet.url && admin ? '<div class="cbq-sheet"><span class="cbq-dot ' + (this.sheetStatus.state === "ok" ? "ok" : this.sheetStatus.state === "err" ? "err" : "") + '"></span>' + esc(this.lastSaved || this.sheetStatus.msg || "") + "</div>" : "") +

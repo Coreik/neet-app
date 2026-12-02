@@ -2,7 +2,9 @@
 const assert = require("assert");
 const path = require("path");
 ["cbq-catalog.js", "cbq-config.js", "cbq-engine.js", "cbq-pdf.js"].forEach((f) => require(path.join(__dirname, "..", "assets", f)));
-const { catalog, defaults: cfg, engine: E, pdf } = globalThis.CBQ;
+const { catalog, defaults, engine: E, pdf } = globalThis.CBQ;
+// most checks below exercise the itemised calculation; package pricing is tested at the end
+const cfg = E.deepMerge(defaults, { pricing: { mode: "itemised", roundTo: 100 } });
 
 // every brand x package loads all 9 fixtures
 for (const b of E.index(catalog).brands) for (const p of E.PKGS) {
@@ -42,7 +44,7 @@ st.discount = { type: "amt", value: 5000 };
 q = E.compute(st, catalog, cfg);
 assert.strictEqual(q.sections[0].lines.find((l) => l.key === "basin").rate, 9900);
 assert.strictEqual(q.sections[5].total, 2000);
-assert.strictEqual(q.totals.taxable, Math.round((q.totals.subtotal - 5000) * 100) / 100);
+assert.strictEqual(q.totals.net, Math.round((q.totals.subtotal - 5000) * 100) / 100);
 assert.strictEqual(q.totals.grand % 100, 0);
 const sum = q.sections.reduce((t, s) => t + s.total, 0);
 assert.ok(Math.abs(sum - q.totals.subtotal) < 0.05);
@@ -127,4 +129,56 @@ console.log("All engine tests passed");
   E.migrate(old);
   assert.ok(old.projectOverrides.cleaning.off && !old.lineOverrides.cleaning && old.bathrooms.length === 1);
   console.log("Multi-bathroom tests passed");
+}
+
+// package pricing (corebath.in): package price + size extra + upgrades + add-ons, no GST
+{
+  const pc = defaults;
+  for (const [b, p, price] of [["Cera", "essential", 145000], ["Jaquar", "signature", 220000], ["Grohe", "luxe", 300000]]) {
+    const st = E.newState(catalog, pc, { brand: b, pkg: p });
+    const q = E.compute(st, catalog, pc);
+    assert.strictEqual(q.totals.grand, price, p + " standard package");
+    assert.strictEqual(q.flags.estimated, 0);
+  }
+  // two identical standard bathrooms cost exactly twice; removing a package item gives no credit
+  const st = E.newState(catalog, pc, { brand: "Cera", pkg: "essential" });
+  st.fixtures.sliding_rail.on = false; st.lineOverrides = { demolition: { rate: 74 } };
+  E.syncOut(st); const b2 = JSON.parse(JSON.stringify(st.bathrooms[0])); b2.fixtures.sliding_rail.on = true; st.bathrooms.push(b2);
+  st.customItems = [{ desc: "Extra WC", qty: 1, rate: 12344 }];
+  let q = E.compute(st, catalog, pc);
+  assert.strictEqual(q.bathrooms[0].total, 145000); assert.strictEqual(q.bathrooms[1].total, 145000);
+  assert.strictEqual(q.totals.grand, 290000 + 12344);
+  assert.ok(!("gst" in q.totals));
+  // bigger room: size extra equals the real extra civil cost; smaller room: no reduction
+  const big = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" }); big.room.length = 9; big.room.width = 6;
+  q = E.compute(big, catalog, pc);
+  const ref = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" });
+  const civ = (s) => E.compute(s, catalog, cfg).bathrooms[0].itemSections[2].total;
+  assert.strictEqual(q.bathrooms[0].pkg.sizeExtra, Math.round((civ(big) - civ(ref)) * 100) / 100);
+  const small = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" }); small.room.length = 6; small.room.width = 4;
+  assert.strictEqual(E.compute(small, catalog, pc).totals.grand, 220000);
+  // upgrade charges the difference; a cheaper swap gives no credit
+  const up = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" }); up.fixtures.health_faucet.productId = "kohler-signature-health_faucet";
+  q = E.compute(up, catalog, pc);
+  assert.strictEqual(q.bathrooms[0].pkg.upgrades, 4200 - 1125);
+  const down = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" }); down.fixtures.health_faucet.productId = "hindware-essential-health_faucet";
+  assert.strictEqual(E.compute(down, catalog, pc).totals.grand, 220000);
+  // a one-piece floor WC drops the concealed cistern
+  const fl = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" }); fl.fixtures.ewc.productId = "jaquar-signature-ewc-floor";
+  assert.ok(!E.matchConcealed(fl, catalog).some((m) => m.key === "concealed_cistern"));
+  const btw = E.newState(catalog, pc, { brand: "Grohe", pkg: "luxe" }); btw.fixtures.ewc.productId = "grohe-luxe-ewc-floor";
+  assert.ok(E.matchConcealed(btw, catalog).some((m) => m.key === "concealed_cistern"), "back-to-wall keeps cistern");
+  // Luxe includes vanity and glass enclosure
+  const lx = E.newState(catalog, pc, { brand: "Grohe", pkg: "luxe" }); lx.addons.vanity = { on: true }; lx.addons.glass_partition = { on: true };
+  assert.strictEqual(E.compute(lx, catalog, pc).totals.grand, 300000);
+  // locked prices do not move when rates or package prices change
+  const lk = E.newState(catalog, pc, { brand: "Jaquar", pkg: "signature" }); lk.fixtures.ewc.productId = "kohler-signature-ewc";
+  const before = E.compute(lk, catalog, pc).totals.grand;
+  E.lockPrices(lk, catalog, pc);
+  lk.rateOverrides["kohler-signature-ewc"] = 99999;
+  const pc2 = E.deepMerge(pc, { packages: { signature: { price: 1 } } });
+  assert.strictEqual(E.compute(lk, catalog, pc2).totals.grand, before);
+  // same inputs always give the same total
+  assert.strictEqual(E.compute(lk, catalog, pc2).totals.grand, E.compute(JSON.parse(JSON.stringify(lk)), catalog, pc2).totals.grand);
+  console.log("Package pricing tests passed");
 }

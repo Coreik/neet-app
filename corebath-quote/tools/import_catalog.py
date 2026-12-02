@@ -18,7 +18,7 @@ import openpyxl
 # role "fixture" = what the customer sees and picks.
 # role "concealed" = in-wall / connection parts the engine matches automatically.
 ITEMS = {
-    1: ("ewc", "fixture", "EWC (wall-hung WC)"),
+    1: ("ewc", "fixture", "WC (EWC)"),
     2: ("basin", "fixture", "Wash basin"),
     3: ("basin_mixer", "fixture", "Tall boy basin mixer"),
     4: ("diverter_trim", "fixture", "Diverter (exposed trim)"),
@@ -54,6 +54,9 @@ def main(path):
     products = []
     for row in ws.iter_rows(min_row=2, values_only=True):
         brand, pkg, sl = row[0], row[1], row[2]
+        alt = isinstance(sl, str) and sl.strip().startswith("1") and "alt" in sl
+        if alt:
+            sl = 1  # "1 (alt)": floor-mounted WC option for the same package
         if not brand or pkg not in PKG or sl not in ITEMS:
             continue
         key, role, label = ITEMS[sl]
@@ -61,7 +64,7 @@ def main(path):
         price = row[7]
         included = price == 0 or (name or "").lower().startswith("included")
         products.append({
-            "id": f"{brand.lower()}-{PKG[pkg]}-{key}",
+            "id": f"{brand.lower()}-{PKG[pkg]}-{key}" + ("-floor" if alt else ""),
             "brand": brand,
             "pkg": PKG[pkg],
             "key": key,
@@ -74,6 +77,7 @@ def main(path):
             "basis": clean(row[9]),
             "link": clean(row[10]),
             "notes": clean(row[11]),
+            **({"alt": "floor"} if alt else {}),
         })
     items = [{"key": k, "role": r, "label": l, "sl": sl} for sl, (k, r, l) in ITEMS.items()]
     out = Path(__file__).resolve().parent.parent / "assets" / "cbq-catalog.js"

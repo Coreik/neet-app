@@ -10,30 +10,60 @@
       name: "CoreBath",
       tagline: "",
       website: "corebath.in",
-      email: "",
-      phone: "",
+      email: "support@corebath.in",
+      phone: "99450 39109",
+      whatsapp: "919945039109",
       address: "",
       gstin: "",
       quotePrefix: "CB",
       validityDays: 15,
       paymentTerms: [
-        "40% on booking and site measurement",
-        "40% on completion of demolition, waterproofing and plumbing",
-        "20% on handover",
+        "20% to book the project (the Rs 999 site-visit fee is adjusted here)",
+        "40% when materials are delivered",
+        "30% after tiling",
+        "10% at handover",
       ],
       terms: [
-        "Prices are for the bathroom size and selections listed. Final price is confirmed after site measurement.",
-        "Electrical wiring beyond the points listed, structural repairs and seepage repairs in adjoining rooms are not included unless listed.",
+        "Package prices are fixed for a standard bathroom of about 40 sq ft. Larger bathrooms, upgrades and add-ons are priced as listed.",
+        "Handover in 21 days from the start of work.",
+        "5-year waterproofing warranty from handover (waterproofing only; fittings carry their brand warranty).",
+        "Not included unless listed: partition changes, plumbing relocation, electrical rewiring and civil work outside the bathroom.",
         "Waterproofing is tested by a 24-hour flood test before tiling.",
-        "Brand warranties apply to fittings; CoreBath workmanship warranty as per corebath.in.",
+        "Final price is confirmed after the site visit and measurement.",
       ],
     },
 
     pricing: {
+      mode: "package",          // "package": corebath.in package price + changes; "itemised": add up every line
       productMarkupPct: 0,      // add to dealer/MRP prices to reach your selling price
-      gstPct: 18,
-      roundTo: 100,             // round grand total to nearest
+      roundTo: 1,               // round grand total to nearest
     },
+
+    // corebath.in packages: fixed price for a standard bathroom, with these fixtures
+    packages: {
+      essential: { price: 145000, brand: "Cera", includes: [], features: [
+        "Full renovation: demolition, waterproofing with flood test, tiling, plumbing and fitting",
+        "Standard sanitaryware and CP fittings",
+        "Granite basin counter and EWC ledge",
+        "Somany premium ceramic tiles to 8 ft",
+        "Handover in 21 days, 5-year waterproofing warranty",
+      ] },
+      signature: { price: 220000, brand: "Jaquar", includes: [], features: [
+        "Everything in Core Essential",
+        "Branded sanitaryware",
+        "Large-format tile",
+        "Concealed cistern",
+      ] },
+      luxe: { price: 300000, brand: "Grohe", includes: ["vanity", "glass_partition"], features: [
+        "Everything in Core Signature",
+        "Premium fittings",
+        "Custom vanity",
+        "Glass enclosure",
+        "Designed finishes",
+      ] },
+    },
+    // the standard bathroom a package price covers (8 x 5 ft = 40 sq ft, tiles to 8 ft)
+    standardRoom: { length: 8, width: 5, height: 10, tileHeight: 8 },
 
     // Civil work rates
     services: {

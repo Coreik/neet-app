@@ -57,12 +57,17 @@
   }
 
   function settings(state, cfg) {
-    return deepMerge(cfg, (state && state.settings) || {});
+    var cur = deepMerge(cfg, (state && state.settings) || {});
+    var lock = state && state.priceLock;
+    if (lock && lock.settings) return deepMerge(lock.settings, { company: cur.company });
+    return cur;
   }
 
   // Find the product for an item key, preferring the given brand + package.
   function pick(catalog, key, brand, pkg) {
-    var list = index(catalog).byKey[key] || [];
+    var all = index(catalog).byKey[key] || [];
+    var std = all.filter(function (p) { return !isAlt(p); });
+    var list = std.length ? std : all;
     var exact = list.filter(function (p) { return p.brand === brand && p.pkg === pkg; })[0];
     if (exact) return exact;
     var sameBrand = list.filter(function (p) { return p.brand === brand; });
@@ -75,8 +80,16 @@
     return list.filter(function (p) { return p.pkg === pkg; })[0] || list[0] || null;
   }
 
-  // Price lookup: your rate book > workbook price > included-in-set > estimate.
+  // Floor-mounted WC options ("1 (alt)" rows) and one-piece WCs that bring their own cistern.
+  function isAlt(p) { return !!p && (p.alt === "floor" || /-floor$/.test(p.id || "")); }
+  function hasOwnCistern(p) {
+    return !!p && /one[- ]piece|single[- ]piece|coupled/i.test(p.name || "") && !/back[- ]to[- ]wall/i.test(p.name || "");
+  }
+
+  // Price lookup: locked quote price > your rate book > workbook price > included-in-set > estimate.
   function priceOf(product, state, catalog) {
+    var lock = state.priceLock && state.priceLock.rates && state.priceLock.rates[product.id];
+    if (lock) return { rate: lock.rate, source: lock.source, locked: true };
     var ov = state.rateOverrides || {};
     if (ov[product.id] !== undefined && ov[product.id] !== "" && ov[product.id] !== null) {
       return { rate: num(ov[product.id]), source: "rate-book" };
@@ -202,8 +215,12 @@
     }
     if (on("diverter_trim")) need("diverter_body", prod("diverter_trim"), 1, "In-wall body for " + prod("diverter_trim").name + " (same series)");
     if (on("ewc")) {
-      need("concealed_cistern", prod("ewc"), 1, "Wall-hung WC needs an in-wall cistern and frame");
-      need("angle_valve", null, 1, "Inlet for the concealed cistern");
+      if (!hasOwnCistern(prod("ewc"))) {
+        need("concealed_cistern", prod("ewc"), 1, /back[- ]to[- ]wall/i.test(prod("ewc").name) ? "Back-to-wall WC needs an in-wall cistern" : "Wall-hung WC needs an in-wall cistern and frame");
+        need("angle_valve", null, 1, "Inlet for the concealed cistern");
+      } else {
+        need("angle_valve", null, 1, "Inlet for the one-piece WC");
+      }
     }
     if (on("basin_mixer")) {
       need("angle_valve", prod("basin_mixer"), 2, "Hot + cold supply for the basin mixer");
@@ -263,7 +280,8 @@
     var basin = prod("basin");
     if (basin && /table[- ]?top/i.test(basin.name)) rec("vanity", "essential", "Table-top basin needs a counter or vanity to sit on.");
     else if (on("basin")) rec("vanity", "optional", "Adds storage under the basin.");
-    if (a.floor >= 35) rec("glass_partition", "recommended", "Bathroom is large enough to keep the shower zone separate and the rest dry.");
+    var S0 = settings(st, cfg), stdFloor = num((S0.standardRoom || {}).length, 8) * num((S0.standardRoom || {}).width, 5);
+    if (a.floor >= stdFloor + 5) rec("glass_partition", "recommended", "Bathroom is large enough to keep the shower zone separate and the rest dry.");
     else rec("glass_partition", "optional", "Keeps the WC and basin area dry.");
     rec("wall_niche", pkg === "essential" ? "optional" : "recommended", "Tiled recess for shampoo and soap instead of a wall shelf.");
     if (pkg === "luxe") rec("niche_light", "optional", "Soft light in the shower niche.");
@@ -277,8 +295,9 @@
     if (pkg === "luxe") rec("smart_seat", "optional", "Warm seat, wash and dryer for the wall-hung WC.");
 
     var addonByKey = {};
-    settings(st, cfg).addons.forEach(function (x) { addonByKey[x.key] = x; });
-    return recs.filter(function (r) { return addonByKey[r.key]; }).map(function (r) {
+    S0.addons.forEach(function (x) { addonByKey[x.key] = x; });
+    var incl = (((S0.packages || {})[pkg] || {}).includes) || [];
+    return recs.filter(function (r) { return addonByKey[r.key] && incl.indexOf(r.key) < 0; }).map(function (r) {
       r.addon = addonByKey[r.key];
       return r;
     });
@@ -440,15 +459,119 @@
     };
   }
 
-  // The whole quote: every bathroom, then extras, site charges, discount and GST once.
+  // Parts that are bought together: an upgrade is judged on the group, so a swap that
+  // drops a part (e.g. a one-piece WC needs no concealed cistern) nets off inside it.
+  var UPGRADE_GROUPS = [
+    { id: "wc", title: "WC & cistern", keys: ["ewc", "concealed_cistern"] },
+    { id: "basin", title: "Basin, mixer & waste", keys: ["basin", "basin_mixer", "waste_coupling", "bottle_trap", "braided_hose"] },
+    { id: "shower", title: "Diverter, spout & shower", keys: ["diverter_trim", "diverter_body", "bath_spout", "hand_shower", "sliding_rail", "flexi_pipe"] },
+    { id: "health", title: "Health faucet", keys: ["health_faucet"] },
+    { id: "valves", title: "Angle valves & stop cock", keys: ["angle_valve", "stop_cock"] },
+    { id: "drains", title: "Floor drains", keys: ["floor_grating"] },
+  ];
+
+  // The standard bathroom a package price covers, with that package's own fixtures.
+  function referenceBath(view, catalog, S) {
+    var pk = (S.packages || {})[view.basePkg] || {};
+    var std = S.standardRoom || {};
+    var ref = Object.assign({}, view, {
+      room: { length: num(std.length, 8), width: num(std.width, 5), height: num(std.height, 10), tileHeight: num(std.tileHeight, 8), demolition: true, tilesByUs: true, waterPoints: "", drainPoints: "" },
+      concealed: {}, addons: {},
+    });
+    applyPackage(ref, catalog, pk.brand || view.baseBrand, view.basePkg);
+    ref.baseBrand = view.baseBrand; ref.basePkg = view.basePkg;
+    return ref;
+  }
+
+  // Package pricing for one bathroom: package price + size extra + extra plumbing + upgrades + add-ons.
+  function packageBath(view, b, catalog, cfg, S) {
+    var pk = (S.packages || {})[view.basePkg] || {};
+    var ref = computeBath(referenceBath(view, catalog, S), catalog, cfg, S);
+    var secOf = function (bath, id) { return bath.sections.filter(function (x) { return x.id === id; })[0]; };
+    var lines = [], flags = { estimated: 0, missing: 0 };
+    var label = PKG_LABEL[view.basePkg] || view.basePkg;
+    var price = num(pk.price);
+    var std = S.standardRoom || {};
+    lines.push({ key: "package", desc: label + " package: standard bathroom of about " + round2(num(std.length, 8) * num(std.width, 5)) + " sq ft, " + (pk.brand || "") + " fixtures as listed", qty: 1, unit: "pkg", rate: price, amount: price, kind: "package" });
+
+    // size extra: real extra civil cost beyond the standard bathroom; smaller rooms get no reduction
+    var dC = round2(secOf(b, "C").total - secOf(ref, "C").total);
+    var sizeExtra = Math.max(0, Math.round(dC)); // package quotes are in whole rupees
+    if (sizeExtra > 0) {
+      lines.push({ key: "size", desc: "Size extra: " + b.areas.floor + " sq ft floor, " + b.areas.tiled + " sq ft tiled (standard " + ref.areas.floor + " / " + ref.areas.tiled + "): extra demolition, waterproofing, tiles and laying", qty: 1, unit: "lump", rate: sizeExtra, amount: sizeExtra, kind: "size" });
+    }
+    // extra plumbing & fixing (more points or fixtures than the package), add-on installation excluded
+    var plumb = function (bath) { return secOf(bath, "D").lines.filter(function (l) { return !/^addonfix_/.test(l.key); }).reduce(function (t, l) { return t + l.amount; }, 0); };
+    var plumbExtra = Math.max(0, Math.round(plumb(b) - plumb(ref)));
+    if (plumbExtra > 0) {
+      lines.push({ key: "plumbing", desc: "Extra plumbing points and fixing beyond the package", qty: 1, unit: "lump", rate: plumbExtra, amount: plumbExtra, kind: "plumbing" });
+    }
+    // upgrades: per group, charge only when the chosen parts cost more than the package's
+    var prodLines = function (bath) { return secOf(bath, "A").lines.concat(secOf(bath, "B").lines); };
+    var mine = prodLines(b), theirs = prodLines(ref), upgrades = 0;
+    var upgradeKeys = {};
+    UPGRADE_GROUPS.forEach(function (g) {
+      var inG = function (l) { return g.keys.indexOf(l.key) >= 0; };
+      var a = mine.filter(inG), r = theirs.filter(inG);
+      var sig = function (ls) { return ls.map(function (l) { return l.productId + "x" + l.qty; }).sort().join(","); };
+      if (sig(a) === sig(r)) return; // same parts as the package
+      var diff = Math.round(a.reduce(function (t, l) { return t + l.amount; }, 0) - r.reduce(function (t, l) { return t + l.amount; }, 0));
+      if (!(diff > 0.5)) return;
+      var est = a.concat(r).some(function (l) { return l.source === "estimate" || l.source === "missing"; });
+      if (est) flags.estimated++;
+      var named = function (l) { return l.desc.indexOf(l.brand) === 0 ? l.desc : l.brand + " " + l.desc; };
+      var qtyIn = function (ls, id) { return ls.filter(function (l) { return l.productId === id; }).reduce(function (t, l) { return t + l.qty; }, 0); };
+      var refIds = r.map(function (l) { return l.productId; });
+      var chosen = [], more = [];
+      a.forEach(function (l) {
+        if (refIds.indexOf(l.productId) < 0) chosen.push(named(l));
+        else if (qtyIn(a, l.productId) > qtyIn(r, l.productId)) more.push("+" + (qtyIn(a, l.productId) - qtyIn(r, l.productId)) + " x " + named(l));
+      });
+      var pkgParts = r.filter(function (l) { return a.map(function (x) { return x.productId; }).indexOf(l.productId) < 0; }).map(named);
+      var what = chosen.concat(more).join(" + ");
+      lines.push({ key: "up_" + g.id, desc: (chosen.length ? "Upgrade" : "Extra") + ", " + g.title + ": " + what + (pkgParts.length ? " (instead of package " + pkgParts.join(" + ") + ")" : ""), qty: 1, unit: "lump", rate: diff, amount: diff, kind: "upgrade", source: est ? "estimate" : "list" });
+      g.keys.forEach(function (k) { upgradeKeys[k] = (upgradeKeys[k] || 0) + diff; });
+      upgrades += diff;
+    });
+
+    // add-ons with their installation; items the package already includes are free
+    var includes = pk.includes || [];
+    var fixOf = {};
+    secOf(b, "D").lines.forEach(function (l) { var m = /^addonfix_(.+)$/.exec(l.key); if (m) fixOf[m[1]] = l.amount; });
+    var addons = secOf(b, "E").lines.map(function (l) {
+      if (includes.indexOf(l.key) >= 0) return Object.assign({}, l, { rate: 0, amount: 0, desc: l.desc + " (included in " + label + ")", source: "included" });
+      var amt = Math.round(l.amount + (fixOf[l.key] || 0));
+      return Object.assign({}, l, { amount: amt, rate: l.qty ? round2(amt / l.qty) : amt, desc: l.desc + (fixOf[l.key] ? ", installed" : "") });
+    });
+    var sum = function (ls) { return round2(ls.reduce(function (t, x) { return t + x.amount; }, 0)); };
+    var pkgSec = { id: "P", title: label + " package & changes", lines: lines, total: sum(lines) };
+    var addSec = { id: "E", title: "Add-ons", lines: addons, total: sum(addons) };
+    return {
+      sections: [pkgSec, addSec], total: round2(pkgSec.total + addSec.total), flags: flags,
+      packagePrice: price, sizeExtra: sizeExtra, plumbExtra: plumbExtra, upgrades: round2(upgrades), upgradeKeys: upgradeKeys,
+      addonsTotal: addSec.total, ref: ref,
+    };
+  }
+
+  // The whole quote: every bathroom, then extras, site charges and discount once.
   function compute(st, catalog, cfg) {
     var S = settings(st, cfg), sc = S.siteCharges;
+    var pkgMode = (S.pricing.mode || "package") === "package";
     var list = st.bathrooms && st.bathrooms.length ? st.bathrooms : [st];
     var active = Math.min(st.activeBath || 0, list.length - 1);
     var baths = list.map(function (b, i) {
       // the active bathroom's live data is on the quote itself
       var view = i === active ? st : Object.assign({}, st, b);
-      return computeBath(view, catalog, cfg, S);
+      var bath = computeBath(view, catalog, cfg, S);
+      bath.itemSections = bath.sections;
+      bath.itemisedTotal = bath.total;
+      bath.mode = pkgMode ? "package" : "itemised";
+      if (pkgMode) {
+        var pb = packageBath(view, bath, catalog, cfg, S);
+        bath.sections = pb.sections; bath.total = pb.total; bath.pkg = pb;
+        bath.flags = { estimated: pb.flags.estimated, missing: 0 };
+      }
+      return bath;
     });
     var multi = baths.length > 1;
     var flags = { estimated: 0, missing: 0 }, warnings = [];
@@ -457,7 +580,7 @@
       b.warnings.forEach(function (w) { warnings.push(multi ? b.name + ": " + w : w); });
     });
     var sum = function (l) { return round2(l.reduce(function (t, x) { return t + x.amount; }, 0)); };
-    var secTotal = function (id) { return round2(baths.reduce(function (t, b) { return t + b.sections.filter(function (x) { return x.id === id; })[0].total; }, 0)); };
+    var secTotal = function (id) { return round2(baths.reduce(function (t, b) { return t + b.itemSections.filter(function (x) { return x.id === id; })[0].total; }, 0)); };
 
     // F. custom items & services (whole job)
     var custom = (st.customItems || []).filter(function (c) { return c && c.desc; }).map(function (c) {
@@ -468,45 +591,59 @@
     var tF = sum(custom);
     var tBaths = round2(baths.reduce(function (t, b) { return t + b.total; }, 0));
 
-    // G. unseen site & project charges (whole job)
+    // G. site & project charges (whole job)
     var removedG = [], svc = makeSvc(st.projectOverrides || {}, removedG), site = [];
     site.sec = "G";
     var n = baths.length;
-    svc(site, "consumables", "Consumables: cement, sand, white cement, silicone, sleeves, fasteners (" + num(sc.consumablesPct) + "% of works)", 1, "lump", round2((secTotal("C") + secTotal("D")) * num(sc.consumablesPct) / 100));
-    svc(site, "site_protection", "Site protection: floor and furniture covering on the access route", 1, "lump", num(sc.siteProtectionLump));
-    svc(site, "transport", "Material transport, lifting and handling", 1, "lump", num(sc.transportLump));
-    svc(site, "cleaning", "Post-work deep cleaning and acid wash" + (n > 1 ? " (" + n + " bathrooms)" : ""), n, n > 1 ? "nos" : "lump", num(sc.cleaningLump));
-    var pmBase = tBaths + tF;
-    svc(site, "project_mgmt", "Project management and site supervision (" + num(sc.projectMgmtPct) + "%)", 1, "lump", round2(pmBase * num(sc.projectMgmtPct) / 100));
-    if (num(sc.contingencyPct) > 0) svc(site, "contingency", "Contingency (" + num(sc.contingencyPct) + "%)", 1, "lump", round2(pmBase * num(sc.contingencyPct) / 100));
+    if (pkgMode) {
+      // the package price already covers site charges for the standard bathroom;
+      // percentages apply to the extra work only
+      var extraWork = round2(baths.reduce(function (t, b) { return t + b.pkg.sizeExtra + b.pkg.plumbExtra; }, 0));
+      var extraAll = round2(extraWork + baths.reduce(function (t, b) { return t + b.pkg.upgrades; }, 0));
+      svc(site, "consumables", "Consumables on the extra work (" + num(sc.consumablesPct) + "%)", 1, "lump", Math.round(extraWork * num(sc.consumablesPct) / 100));
+      svc(site, "project_mgmt", "Project management on extra work and upgrades (" + num(sc.projectMgmtPct) + "%)", 1, "lump", Math.round(extraAll * num(sc.projectMgmtPct) / 100));
+      if (num(sc.contingencyPct) > 0) svc(site, "contingency", "Contingency (" + num(sc.contingencyPct) + "%)", 1, "lump", Math.round((tBaths + tF) * num(sc.contingencyPct) / 100));
+    } else {
+      svc(site, "consumables", "Consumables: cement, sand, white cement, silicone, sleeves, fasteners (" + num(sc.consumablesPct) + "% of works)", 1, "lump", round2((secTotal("C") + secTotal("D")) * num(sc.consumablesPct) / 100));
+      svc(site, "site_protection", "Site protection: floor and furniture covering on the access route", 1, "lump", num(sc.siteProtectionLump));
+      svc(site, "transport", "Material transport, lifting and handling", 1, "lump", num(sc.transportLump));
+      svc(site, "cleaning", "Post-work deep cleaning and acid wash" + (n > 1 ? " (" + n + " bathrooms)" : ""), n, n > 1 ? "nos" : "lump", num(sc.cleaningLump));
+      var pmBase = tBaths + tF;
+      svc(site, "project_mgmt", "Project management and site supervision (" + num(sc.projectMgmtPct) + "%)", 1, "lump", round2(pmBase * num(sc.projectMgmtPct) / 100));
+      if (num(sc.contingencyPct) > 0) svc(site, "contingency", "Contingency (" + num(sc.contingencyPct) + "%)", 1, "lump", round2(pmBase * num(sc.contingencyPct) / 100));
+    }
     var tG = sum(site);
     var projectSections = [
       { id: "F", title: "Additional items & services", lines: custom, total: tF },
-      { id: "G", title: "Site & project charges", lines: site, total: tG },
+      { id: "G", title: pkgMode ? "Project charges on changes" : "Site & project charges", lines: site, total: tG },
     ];
 
     var subtotal = round2(tBaths + tF + tG);
     var d = st.discount || {};
     var discount = d.type === "amt" ? num(d.value) : round2(subtotal * num(d.value) / 100);
     discount = Math.min(Math.max(0, discount), subtotal);
-    var taxable = round2(subtotal - discount);
-    var gst = round2(taxable * num(S.pricing.gstPct) / 100);
-    var raw = taxable + gst;
+    var net = round2(subtotal - discount);
     var step = num(S.pricing.roundTo, 1) || 1;
-    var grand = Math.round(raw / step) * step;
+    var grand = Math.round(net / step) * step;
     if (flags.missing) warnings.push(flags.missing + " line(s) have no rate. Enter the rate before sending this quote.");
 
     var cur = baths[active];
     return {
-      bathrooms: baths, activeBath: active, projectSections: projectSections,
-      sections: cur.sections.concat(projectSections), areas: cur.areas, waterPoints: cur.waterPoints, drainPoints: cur.drainPoints,
+      bathrooms: baths, activeBath: active, projectSections: projectSections, mode: pkgMode ? "package" : "itemised",
+      sections: cur.itemSections.concat(projectSections), areas: cur.areas, waterPoints: cur.waterPoints, drainPoints: cur.drainPoints,
       recommendations: cur.recommendations, warnings: warnings, flags: flags, removedLines: cur.removed.concat(removedG),
-      totals: {
-        subtotal: subtotal, discount: discount, taxable: taxable, gstPct: num(S.pricing.gstPct), gst: gst,
-        roundOff: round2(grand - raw), grand: grand,
-      },
-      settings: S,
+      totals: { subtotal: subtotal, discount: discount, net: net, roundOff: round2(grand - net), grand: grand },
+      settings: S, locked: !!st.priceLock, lockedAt: st.priceLock ? st.priceLock.at : null,
     };
+  }
+
+  // Freeze every product price and rate this quote uses, so a sent estimate never drifts.
+  function lockPrices(st, catalog, cfg) {
+    var rates = {};
+    var tmp = Object.assign({}, st, { priceLock: null });
+    catalog.products.forEach(function (p) { var r = priceOf(p, tmp, catalog); rates[p.id] = { rate: r.rate, source: r.source }; });
+    st.priceLock = { at: new Date().toISOString(), rates: rates, settings: settings(tmp, cfg) };
+    return st;
   }
 
   // Which brands the selected fixtures come from, most used first.
@@ -550,7 +687,7 @@
   CBQ.engine = {
     PKG_LABEL: PKG_LABEL, PKGS: PKGS,
     newState: newState, applyPackage: applyPackage, compute: compute, matchConcealed: matchConcealed,
-    recommend: recommend, areas: areas, syncIn: syncIn, syncOut: syncOut, newBathroom: newBathroom, migrate: migrate, BATH_FIELDS: BATH_FIELDS, brandMix: brandMix, mixLabel: mixLabel, textLines: textLines, loadCatalog: loadCatalog, priceOf: priceOf, pick: pick, unpriced: unpriced,
+    recommend: recommend, areas: areas, syncIn: syncIn, syncOut: syncOut, lockPrices: lockPrices, isAlt: isAlt, hasOwnCistern: hasOwnCistern, UPGRADE_GROUPS: UPGRADE_GROUPS, newBathroom: newBathroom, migrate: migrate, BATH_FIELDS: BATH_FIELDS, brandMix: brandMix, mixLabel: mixLabel, textLines: textLines, loadCatalog: loadCatalog, priceOf: priceOf, pick: pick, unpriced: unpriced,
     settings: settings, deepMerge: deepMerge, index: index, inr: inr, num: num,
   };
 })(typeof window !== "undefined" ? window : globalThis);
