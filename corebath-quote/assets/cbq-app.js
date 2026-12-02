@@ -361,6 +361,8 @@
       this.state = E.newState(this.catalog, this.cfg, { brand: st.baseBrand, pkg: st.basePkg });
       Object.assign(this.state, keep);
       this.state.quoteNo = quoteNo(this.cfg);
+      this.tab = "build";
+      try { g.scrollTo(0, 0); } catch (e) { /* ignore */ }
     } else if (act === "export-rates") {
       var data = { rateOverrides: st.rateOverrides, settings: st.settings };
       download("cbq-rates.js",
@@ -462,7 +464,9 @@
     if (admin) tabs.push(["rates", "Rates & settings"]);
     var html = '<div class="cbq">' +
       '<header class="cbq-head"><div><div class="cbq-logo">Core<b>Bath</b></div><div class="cbq-sub">Custom bathroom package quotation</div></div>' +
-      '<div class="cbq-qno">Quote <b>' + esc(st.quoteNo) + '</b>' + (admin ? ' <span class="cbq-badge">Admin</span>' : "") + '</div></header>' +
+      '<div class="cbq-qno">Quote <b>' + esc(st.quoteNo) + '</b>' + (admin ? ' <span class="cbq-badge">Admin</span>' : "") +
+      ' <button type="button" class="cbq-btn cbq-newq' + (this.armed === "new-quote" ? " armed" : "") + '" data-act="new-quote">' + this.label("new-quote", "+ New quote", "Click again to clear and start fresh") + "</button>" +
+      '</div></header>' +
       this.bathBar(q) + '<nav class="cbq-tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-arg="' + t[0] + '" class="' + (this.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }, this).join("") + "</nav>" +
       '<div class="cbq-body"><main class="cbq-main">' + this["tab_" + this.tab](q) + "</main>" + this.summary(q) + "</div></div>";
     this.root.innerHTML = html;
