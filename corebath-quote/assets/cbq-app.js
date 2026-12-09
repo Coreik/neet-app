@@ -1,7 +1,7 @@
 /*
  * CoreBath quotation builder - UI.
  * Mount: <div id="corebath-quote" data-mode="admin|customer"></div>
- * Needs: cbq-catalog.js, cbq-config.js, cbq-engine.js, cbq-pdf.js (and optional cbq-rates.js).
+ * Needs: cbq-catalog.js, cbq-config.js (and optional cbq-photos.js for product photos), cbq-engine.js, cbq-pdf.js (and optional cbq-rates.js).
  */
 (function (g) {
   "use strict";
@@ -566,8 +566,10 @@
         }).join("") + "</select>";
       var l = lineByKey[it.key];
       var p = sel.productId ? idx.byId[sel.productId] : null;
+      var photo = p && g.CBQ.photoFor ? g.CBQ.photoFor(p.id) : null;
       return '<tr class="' + (sel.on ? "" : "off") + '"><td>' + check("", "fixtures." + it.key + ".on", sel.on) + "</td>" +
-        '<td><div class="cbq-item">' + esc(it.label) + "</div>" + selectHtml +
+        '<td>' + (photo ? '<img class="cbq-thumb" src="' + photo + '" alt="' + esc(p.name) + '" loading="lazy">' : "") +
+        '<div class="cbq-item">' + esc(it.label) + "</div>" + selectHtml +
         (p ? '<div class="cbq-meta">' + esc(p.brand) + (p.sku ? " · " + esc(p.sku) : "") + (p.notes ? ' · <i>' + esc(p.notes) + "</i>" : "") + "</div>" : "") + "</td>" +
         '<td><input class="cbq-qty" type="number" min="0" data-t="num" data-f="fixtures.' + it.key + '.qty" value="' + esc(sel.qty) + '"></td>' +
         '<td class="r">' + (l ? self.rateCell(l, admin) : "") + "</td><td class=\"r b\">" + (l ? rs(l.amount) : "–") + "</td></tr>";

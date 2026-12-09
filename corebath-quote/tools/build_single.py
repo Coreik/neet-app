@@ -60,7 +60,7 @@ body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) en
 """ + "\n".join([
     js("vendor/jspdf-2.5.1.umd.min.js"),
     js("vendor/jspdf-autotable-3.8.2.min.js"),
-    js("assets/cbq-catalog.js"), js("assets/cbq-config.js"), js("assets/cbq-rates.js"),
+    js("assets/cbq-catalog.js"), js("assets/cbq-photos.js"), js("assets/cbq-config.js"), js("assets/cbq-rates.js"),
     js("assets/cbq-engine.js"), js("assets/cbq-pdf.js"), js("assets/cbq-app.js"),
 ]) + "\n</body>\n</html>\n"
 out.parent.mkdir(parents=True, exist_ok=True)

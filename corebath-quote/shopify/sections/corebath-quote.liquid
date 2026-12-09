@@ -1,7 +1,7 @@
 {%- comment -%}
   CoreBath quotation builder - Shopify Online Store 2.0 section.
   Upload these files to the theme's /assets folder:
-    cbq.css, cbq-catalog.js, cbq-config.js, cbq-rates.js, cbq-engine.js, cbq-pdf.js, cbq-app.js
+    cbq.css, cbq-catalog.js, cbq-photos.js, cbq-config.js, cbq-rates.js, cbq-engine.js, cbq-pdf.js, cbq-app.js
   Then add this file to /sections and add the "CoreBath quotation" section to any page.
   Customers tagged with the admin tag (default: corebath-admin) get the full admin tool.
 {%- endcomment -%}
@@ -52,6 +52,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
 <script src="{{ 'cbq-catalog.js' | asset_url }}" defer></script>
+<script src="{{ 'cbq-photos.js' | asset_url }}" defer></script>
 <script src="{{ 'cbq-config.js' | asset_url }}" defer></script>
 <script src="{{ 'cbq-rates.js' | asset_url }}" defer></script>
 <script src="{{ 'cbq-engine.js' | asset_url }}" defer></script>

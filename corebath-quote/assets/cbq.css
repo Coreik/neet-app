@@ -148,3 +148,6 @@
 .cbq-qno { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cbq-btn.cbq-newq { padding: 6px 12px; font-size: 13px; }
 .cbq-btn.cbq-newq.armed { background: #b42318; border-color: #b42318; color: #fff; }
+
+/* product photo on the Fixtures tab */
+.cbq-thumb { float: right; width: 56px; height: 56px; object-fit: contain; margin: 0 0 4px 10px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; }

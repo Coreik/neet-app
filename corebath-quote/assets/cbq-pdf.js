@@ -196,8 +196,10 @@
     y += 100;
 
     // ---- tables ----
-    var anyEst = false;
-    function table(id, title, total, headRow, body, colStyles) {
+    var anyEst = false, anyPhoto = false;
+    // extra (optional): { photos: [dataURI|null per body row], photoCol: n, aliases: [...] }
+    function table(id, title, total, headRow, body, colStyles, extra) {
+      var ph = extra && extra.photos, PH = 58; // photo box, in points
       if (y > H - 130) { doc.addPage(); y = 50; } // keep a heading with its first rows
       doc.autoTable({
         startY: y, margin: { left: M, right: M, top: 50, bottom: 50 },
@@ -213,12 +215,21 @@
           }
           if (d.section === "body" && d.row.index > 0) d.cell.styles.lineWidth = { bottom: 0.5 };
           if (d.section === "body" && d.row.index > 0 && /\*$/.test(String(d.cell.raw))) d.cell.styles.textColor = C.est;
+          if (ph && d.section === "body" && d.row.index > 0 && ph[d.row.index - 1]) d.cell.styles.minCellHeight = PH + 6;
         },
         willDrawCell: function (d) {
           // secondary lines (brand, SKU, reason) are drawn smaller and grey by didDrawCell
           if (d.section === "body" && d.row.index > 0 && d.column.index === 1 && d.cell.text.length > 1) { d.cell._lines = d.cell.text; d.cell.text = []; }
         },
         didDrawCell: function (d) {
+          if (ph && d.section === "body" && d.row.index > 0 && d.column.index === extra.photoCol) {
+            var img = ph[d.row.index - 1];
+            if (img) {
+              var sz = Math.min(PH, d.cell.height - 6, d.cell.width - 6);
+              try { doc.addImage(img, "JPEG", d.cell.x + (d.cell.width - sz) / 2, d.cell.y + 3, sz, sz, extra.aliases[d.row.index - 1], "FAST"); } catch (e) { /* skip a bad image */ }
+            }
+            return;
+          }
           var lines = d.cell._lines;
           if (!lines) return;
           var full = String(d.cell.raw.content || d.cell.raw);
@@ -260,14 +271,19 @@
       });
       table(prefix + s.id, s.title, s.total, ["#", "Description", "Amount (Rs)"], body, COLS3);
     }
+    var COLSFIT = { 0: { cellWidth: 26, textColor: C.muted }, 1: { cellWidth: 92 }, 2: { cellWidth: 28, halign: "center" }, 4: { cellWidth: 84, fontSize: 7.6 }, 5: { cellWidth: 72 } };
     function fittingsList(prefix, b) {
       var lines = b.itemSections[0].lines.concat(b.itemSections[1].lines);
       if (!lines.length) return;
+      var P = CBQ.photos, photos = [], aliases = [];
       var body = lines.map(function (l, i) {
-        var sub = [l.brand + (l.sku ? " | " + l.sku : "")];
-        return [prefix + "L" + (i + 1), { content: T((l.item ? l.item + ": " : "") + l.desc + "\n" + sub.join("\n")) }, qtyStr(l.qty)];
+        var img = CBQ.photoFor ? CBQ.photoFor(l.productId) : null;
+        photos.push(img); aliases.push(img ? "ph-" + P.byId[l.productId] : null);
+        if (img) anyPhoto = true;
+        return [prefix + "L" + (i + 1), { content: T(l.item || "") }, qtyStr(l.qty), { content: T((l.brand && l.desc.toLowerCase().indexOf(l.brand.toLowerCase()) !== 0 ? l.brand + " " : "") + l.desc) }, T(l.sku || "-"), ""];
       });
-      table(prefix + "L", "Fixtures & fittings in this bathroom", null, ["#", "Item", "Qty"], body, COLSLIST);
+      table(prefix + "L", "Fixtures & fittings in this bathroom", null, ["#", "Item", "Nos", "Model", "Code", "Photo"], body, COLSFIT,
+        { photos: photos, photoCol: 5, aliases: aliases });
     }
 
     function bathBand(b, n) {
@@ -368,6 +384,7 @@
       bullets(notes);
     }
     if (c.notes) { heading("Notes"); bullets([c.notes]); }
+    if (anyPhoto) { heading("Product photos"); bullets(["Photos are for reference only. The product supplied is the model and code listed; colour and finish may look slightly different."]); }
     if (anyEst) { heading("Estimated amounts"); bullets(["Amounts marked * use estimated product prices and will be confirmed before ordering."]); }
     var pay = E.textLines(co.paymentTerms), terms = E.textLines(co.terms);
     if (pay.length) { heading("Payment schedule"); bullets(pay); }

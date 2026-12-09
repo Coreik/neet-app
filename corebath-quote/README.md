@@ -103,10 +103,27 @@ Once connected:
 
 To rebuild the .xlsx from the catalogue: `node tools/build_sheet.cjs > /tmp/cbq.json && python3 tools/build_sheet.py /tmp/cbq.json`.
 
+## Product photos in the quote
+
+The full estimate PDF lists every fixture and fitting in a table with item, quantity, model, code and a **photo**
+(like a standard fittings list), and the Fixtures tab shows the same photo next to each product.
+Photos are built into `assets/cbq-photos.js` (small JPEG thumbnails, about 0.8 MB), so they work offline and the PDF needs no internet.
+Products without a usable photo (the floor-mounted WCs, a few items with no product page) are left empty.
+
+The photos come from the **Photo page** links in the Drive sheet "CoreBath Package Product List (with photos)".
+To refresh them after changing links in that sheet:
+
+1. Export the sheet's *All Products* tab as JSON values to `data/photo-sheet-all-products.json` (columns Brand … Photo page).
+2. Copy that file to `<workdir>/photos_all.json` and `data/photo-map.json` (product id → photo page) to `<workdir>/photo_map.json`,
+   then run `python3 -I tools/fetch_photos.py <workdir>`. It downloads each product page and its main photo; the network must allow the brand sites.
+3. `python3 -I tools/build_photos.py <workdir> assets` writes `assets/cbq-photos.js`. Photos that don't show the product clearly
+   are listed in `DROP` at the top of that script; `SUBST` reuses another product's photo.
+4. Rebuild the single file (`tools/build_single.py`) and upload it again.
+
 ## Put it on Shopify
 
 1. In Shopify admin, go to **Online Store → Themes → … → Edit code**.
-2. Under **Assets**, upload every file in `assets/`: `cbq.css`, `cbq-catalog.js`, `cbq-config.js`, `cbq-rates.js`, `cbq-engine.js`, `cbq-pdf.js`, `cbq-app.js`.
+2. Under **Assets**, upload every file in `assets/`: `cbq.css`, `cbq-catalog.js`, `cbq-photos.js`, `cbq-config.js`, `cbq-rates.js`, `cbq-engine.js`, `cbq-pdf.js`, `cbq-app.js`.
 3. Under **Sections**, add `corebath-quote.liquid` from `shopify/sections/`.
 4. Create a page (for example *Get a quote*). In the theme editor, add the **CoreBath quotation** section to it.
 5. Shoppers get the customer view: they choose fixtures and add-ons, then download the PDF. **Send to CoreBath** posts the full quote to your store's contact form, so it arrives in your Shopify inbox.
