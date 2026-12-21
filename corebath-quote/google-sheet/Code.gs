@@ -118,11 +118,13 @@ function doGet(e) {
 }
 
 // ---------- write ----------
+var READ_ONLY = { salesData: 1, getQuote: 1 };
 function doPost(e) {
-  var lock = LockService.getScriptLock();
+  var lock = LockService.getScriptLock(), body;
   try {
-    lock.waitLock(20000);
-    var body = JSON.parse(e.postData.contents);
+    body = JSON.parse(e.postData.contents);
+    // reads don't wait in line behind other people's saves; writes take turns so two saves never collide
+    if (!(READ_ONLY[body.action] && SpreadsheetApp.getActive().getSheetByName("Sales Lists"))) lock.waitLock(20000);
     if (body.action === "saveQuote") return json_(saveQuote_(body.quote));
     if (body.action === "saveRates") return json_(saveRates_(body));
     if (SALES_ACTIONS[body.action]) {
@@ -147,7 +149,7 @@ function saveQuote_(q) {
   var row = [new Date(), q.quoteNo, q.mode === "admin" ? "CoreBath team" : "Website", c.name || "", "'" + (c.phone || ""), c.email || "",
     c.address || "", q.package || "", q.brands || "", q.size || "", sec.A || 0, sec.B || 0, sec.C || 0, sec.D || 0, sec.E || 0,
     sec.F || 0, sec.G || 0, t.subtotal || 0, t.discount || 0, t.gst || 0, t.grand || 0, q.estimated || 0, c.notes || "",
-    JSON.stringify(q.state || {}).slice(0, 49000), q.leadId || "", q.user || ""];
+    JSON.stringify(q.state || {}).slice(0, 49000), q.leadId || "", q.user || ""].map(safe_);
 
   // same quote number saved again -> update that row and replace its lines
   var nos = sh.getLastRow() > 1 ? sh.getRange(2, 2, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
@@ -157,10 +159,16 @@ function saveQuote_(q) {
 
   if (lines.getLastRow() > 1) {
     var lq = lines.getRange(2, 1, lines.getLastRow() - 1, 1).getValues();
-    for (var i = lq.length - 1; i >= 0; i--) if (String(lq[i][0]) === String(q.quoteNo)) lines.deleteRow(i + 2);
+    // delete the old lines in blocks (one call per run of rows, not one per line: much faster on a long sheet)
+    for (var i = lq.length - 1; i >= 0; i--) {
+      if (String(lq[i][0]) !== String(q.quoteNo)) continue;
+      var end = i;
+      while (i > 0 && String(lq[i - 1][0]) === String(q.quoteNo)) i--;
+      lines.deleteRows(i + 2, end - i + 1);
+    }
   }
   var out = (q.lines || []).map(function (l) {
-    return [q.quoteNo, l.section, l.item, l.desc, l.brand, l.sku, l.qty, l.unit, l.rate, l.amount, l.source];
+    return [q.quoteNo, l.section, l.item, l.desc, l.brand, l.sku, l.qty, l.unit, l.rate, l.amount, l.source].map(safe_);
   });
   if (out.length) lines.getRange(lines.getLastRow() + 1, 1, out.length, LINE_HEADERS.length).setValues(out);
   var lead = null;
@@ -267,9 +275,17 @@ function iso_(v, withTime) {
   return s;
 }
 function pad_(n) { return (n < 10 ? "0" : "") + n; }
+// Sheets reads text that starts with = + - @ as a formula ("-ve response" shows #ERROR!), so such text is stored with a leading '
+function safe_(v) { return typeof v === "string" && /^[=+\-@]/.test(v) ? "'" + v : v; }
+function money_(v) { // "2,50,000" -> 250000, "2.5L" / "2.5 lakh" -> 250000, "1.2 Cr" -> 12000000
+  var s = String(v).toLowerCase().replace(/[,\s\u20b9]|rs\.?/g, ""), m = /^(-?\d*\.?\d+)(l|lac|lakh|lakhs|k|cr|crore|crores)?$/.exec(s);
+  if (!m) return null;
+  var mult = { l: 1e5, lac: 1e5, lakh: 1e5, lakhs: 1e5, k: 1e3, cr: 1e7, crore: 1e7, crores: 1e7 }[m[2]] || 1;
+  return Math.round(Number(m[1]) * mult * 100) / 100;
+}
 function toCell_(type, v) {
   if (v === null || v === undefined || v === "") return "";
-  if (type === "n") { var n = Number(String(v).replace(/[^\d.\-]/g, "")); return isNaN(n) ? String(v) : n; }
+  if (type === "n") { var n = money_(v); return n === null ? safe_(String(v)) : n; }
   if (type === "p") return "'" + String(v).trim();
   if (type === "d" && /^\d{4}-\d{2}-\d{2}$/.test(String(v))) return Utilities.parseDate(v + " 12:00", tz_(), "yyyy-MM-dd HH:mm");
   if (type === "t" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(v))) return Utilities.parseDate(v, tz_(), "yyyy-MM-dd HH:mm");
@@ -327,6 +343,7 @@ function writeRow_(t, fields, row, obj, onlyKeys) {
     if (!(f[0] in obj)) return;
     cells[t.head.indexOf(f[1])] = toCell_(f[2], obj[f[0]]);
   });
+  cells = cells.map(safe_); // also re-protects text read back from the row
   if (row) t.sh.getRange(row, 1, 1, cells.length).setValues([cells]);
   else { t.sh.appendRow(cells); row = t.sh.getLastRow(); }
   return row;
@@ -376,8 +393,18 @@ function salesData_(body) {
   }
   var since = new Date(); since.setDate(since.getDate() - (Number(body.logDays) || 120));
   var sinceIso = Utilities.formatDate(since, tz_(), "yyyy-MM-dd");
-  return { ok: true, today: todayIso_(), now: nowIso_(), leads: L.rows, activity: A.rows.slice(-4000),
-    logs: D.rows.filter(function (r) { return r.date >= sinceIso; }), quotes: quotes, lists: lists_(),
+  // send only filled fields: about a third of the size, which matters on mobile data
+  var slim = function (rows, keep) {
+    return rows.map(function (r) {
+      var o = {};
+      Object.keys(r).forEach(function (k) { if (k !== "row" && r[k] !== "" && r[k] !== null && r[k] !== undefined && (!keep || keep.indexOf(k) >= 0)) o[k] = r[k]; });
+      return o;
+    });
+  };
+  quotes.forEach(function (q) { if (q.pkg.length > 90) q.pkg = q.pkg.slice(0, 87) + "..."; });
+  return { ok: true, today: todayIso_(), now: nowIso_(), leads: slim(L.rows),
+    activity: slim(A.rows.slice(-(Number(body.activityRows) || 4000)), ["time", "leadId", "by", "type", "note", "status", "next", "quoteNo", "amount"]),
+    logs: slim(D.rows.filter(function (r) { return r.date >= sinceIso; })), quotes: slim(quotes), lists: lists_(),
     admin: adminOk_(body.key) };
 }
 
@@ -421,8 +448,13 @@ var CONTACT_TYPES = ["Call", "WhatsApp", "Site visit", "Meeting", "Quote sent"];
 function addActivity_(body) {
   var a = body.activity || {}, by = String(body.user || "").trim() || "Team";
   if (!a.leadId) throw new Error("Missing lead");
-  var A = readTab_("Lead Activity", ACT_FIELDS);
-  if (a.ref && A.rows.slice(-500).some(function (r) { return r.ref === a.ref; })) return { ok: true, duplicate: true }; // a retry of a saved entry
+  if (a.ref) { // a retry of an entry that was already saved (the phone lost signal before the answer came back)
+    var At = salesTab_("Lead Activity", ACT_FIELDS), rc = At.head.indexOf("Ref") + 1, last = At.sh.getLastRow();
+    if (rc > 0 && last > 1) {
+      var from = Math.max(2, last - 499), refs = At.sh.getRange(from, rc, last - from + 1, 1).getValues();
+      if (refs.some(function (r) { return String(r[0]) === String(a.ref); })) return { ok: true, duplicate: true };
+    }
+  }
   var L = readTab_("Leads", LEAD_FIELDS), cur = findLead_(L, a.leadId);
   if (!cur) throw new Error("Lead " + a.leadId + " not found");
   var now = nowIso_(), upd = { updatedAt: now, updatedBy: by }, keys = ["updatedAt", "updatedBy"];

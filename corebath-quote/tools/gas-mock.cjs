@@ -50,6 +50,7 @@ class Sheet {
   getName() { return this.name; }
   put(r, c, x) {
     if (typeof x === "string" && x[0] === "'") x = x.slice(1); // like Sheets: a leading apostrophe keeps text
+    else if (typeof x === "string" && /^[=+\-@]/.test(x)) x = "#ERROR!"; // like Sheets: unprotected text that looks like a formula breaks
     while (this.data.length < r) this.data.push([]);
     const row = this.data[r - 1]; while (row.length < c) row.push("");
     row[c - 1] = x;
@@ -60,7 +61,8 @@ class Sheet {
   getRange(r, c, nr, nc) { if (typeof r === "string") { const [rr, cc] = a1(r); return new Range(this, rr, cc, 1, 1); } return new Range(this, r, c, nr || 1, nc || 1); }
   getDataRange() { return new Range(this, 1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); }
   appendRow(v) { const r = this.getLastRow() + 1; v.forEach((x, j) => this.put(r, j + 1, x)); return this; }
-  deleteRow(r) { this.data.splice(r - 1, 1); }
+  deleteRow(r) { this.data.splice(r - 1, 1); this.deletes = (this.deletes || 0) + 1; }
+  deleteRows(r, n) { this.data.splice(r - 1, n); this.deletes = (this.deletes || 0) + 1; }
   setFrozenRows() { return this; }
 }
 function load(seed, opts) {

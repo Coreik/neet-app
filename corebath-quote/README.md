@@ -183,6 +183,7 @@ Put the worker URL in the section setting **AI advisor URL** (or `data-ai-endpoi
 ```bash
 node tools/test_engine.cjs
 node tools/test_sales.cjs   # runs the real Code.gs against tools/gas-mock.cjs (an in-memory Google Sheet)
+node tools/stress_sales.cjs # awkward text, lakh/crore amounts, retries, two people at once, a year of data
 ```
 
 `node tools/gas-mock.cjs 8787 seed.json` serves the same mock as a local web app for trying the page without the real sheet.

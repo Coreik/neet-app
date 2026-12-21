@@ -8174,7 +8174,7 @@ window.CBQ_RATES = { rateOverrides: {}, settings: {} };
       var parts = f.split("."), obj = self[parts[0]];
       if (!obj) obj = self[parts[0]] = {};
       obj[parts[1]] = v;
-      if (f === "filter.q") { self.filter.limit = 40; self.render(); }
+      if (f === "filter.q") { self.filter.limit = 40; clearTimeout(self.searchT); self.searchT = setTimeout(function () { self.render(); }, 180); } // redraw once typing pauses
       // re-draw only when something on screen depends on the value (not on every blur, which would swap the field being typed in)
       else if (e.type === "change" ? el.tagName === "SELECT" || el.hasAttribute("data-live") : el.hasAttribute("data-live") && el.type !== "date") self.render();
     };
@@ -8809,6 +8809,8 @@ window.CBQ_RATES = { rateOverrides: {}, settings: {} };
     CBQ.mountSales(el);
     CBQ.shell.init();
     g.addEventListener("online", function () { if (CBQ.sales) CBQ.sales.flush().then(function () { CBQ.sales.render(); }); });
+    // anything still waiting (weak signal, no "online" event) is retried every minute
+    setInterval(function () { var s = CBQ.sales; if (s && s.outbox.length && s.signedIn()) s.flush(); }, 60000);
   }
   // after the quote maker, which owns the sheet link
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(boot, 0); }); else setTimeout(boot, 0);
