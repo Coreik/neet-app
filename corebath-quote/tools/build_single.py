@@ -41,11 +41,11 @@ html = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>CoreBath Quote</title>
+<title>CoreBath Sales & Quotes</title>
 <meta name="theme-color" content="#0e4c52">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="CoreBath Quote">
+<meta name="apple-mobile-web-app-title" content="CoreBath">
 <meta name="robots" content="noindex, nofollow">
 """ + (f'<link rel="icon" href="{icon}">\n<link rel="apple-touch-icon" href="{icon}">\n' if icon else "") + """<style>
 html, body { margin: 0; background: #fff; }
@@ -55,13 +55,14 @@ body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) en
 </style>
 </head>
 <body>
+<div id="corebath-sales"></div>
 <div id="corebath-quote" data-mode="admin" data-brand="Jaquar" data-package="signature\"""" + (f' data-sheet-url="{url}"' if url else "") + """></div>
 <!-- jsPDF 2.5.1 and jspdf-autotable 3.8.2, MIT licence (see vendor/ in the source) -->
 """ + "\n".join([
     js("vendor/jspdf-2.5.1.umd.min.js"),
     js("vendor/jspdf-autotable-3.8.2.min.js"),
     js("assets/cbq-catalog.js"), js("assets/cbq-photos.js"), js("assets/cbq-config.js"), js("assets/cbq-rates.js"),
-    js("assets/cbq-engine.js"), js("assets/cbq-pdf.js"), js("assets/cbq-app.js"),
+    js("assets/cbq-engine.js"), js("assets/cbq-pdf.js"), js("assets/cbq-app.js"), js("assets/cbq-sales.js"),
 ]) + "\n</body>\n</html>\n"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(html, encoding="utf-8")

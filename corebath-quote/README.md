@@ -1,6 +1,6 @@
-# CoreBath quotation builder
+# CoreBath quotation builder and sales tool
 
-Builds a quote for a custom bathroom package and outputs it as a PDF. It runs on its own as a web page, or as a section on the corebath.in Shopify store.
+Tracks leads, follow-ups and the daily sales log (see "Sales tool" below) and builds a quote for a custom bathroom package and outputs it as a PDF. It runs on its own as a web page, or as a section on the corebath.in Shopify store.
 
 1. **Pick a starting package.** Choose a brand (Jaquar, Kohler, Hindware, Cera, Parryware, Grohe) and a tier (Essential, Signature, Luxe). This loads all 9 visible fixtures from your product list.
 2. **Swap any fixture.** Each fixture can come from any brand or tier, which is what makes the package custom.
@@ -21,7 +21,7 @@ Builds a quote for a custom bathroom package and outputs it as a PDF. It runs on
 7. **The PDF** includes:
    - your header, client and bathroom details
    - sections A–G with brand and SKU on each line
-   - totals with GST, and the amount in words (Indian numbering)
+   - totals, and the amount in words (Indian numbering)
    - recommended add-ons not taken, payment schedule and terms
 
 ## Filling in missing rates and adding extra charges (admin mode)
@@ -103,6 +103,31 @@ Once connected:
 
 To rebuild the .xlsx from the catalogue: `node tools/build_sheet.cjs > /tmp/cbq.json && python3 tools/build_sheet.py /tmp/cbq.json`.
 
+## Sales tool (leads, follow-ups, daily log, reports)
+
+The same page has a **Sales | Quote maker** switch at the top. Sales runs on the same Google Sheet and Apps Script as the quotes,
+with four extra tabs that `setup()` creates: **Leads** (the first 10 columns match the old lead sheet), **Lead Activity**
+(every call, WhatsApp, visit, note and status change), **Daily Log** (one row per person per day) and **Sales Lists**
+(statuses, temperatures, sources, team names, lost reasons, WhatsApp message templates: edit them there).
+
+- **Sign in** once per phone with your name and the **Team key** from the Setup tab (the admin key works too; only the admin key can delete a lead).
+- **Today:** overdue follow-ups, today's follow-ups, new leads nobody has called yet, hot leads with no follow-up date. Every lead has Call and WhatsApp buttons.
+- **Leads:** search by name, phone, ID or requirement; filter by status and person; sort by date, follow-up or amount.
+- **Lead page:** log a call or WhatsApp with a remark and the next follow-up (Today, Tomorrow, in 2/3/7 days or a date); change the
+  status and temperature in one tap (Lost asks for the reason); WhatsApp message templates with the customer's name filled in; edit details;
+  the full timeline; every quote made for that lead (matched by lead ID, or by phone for older quotes) with **Open**, and **+ New quote for this lead**,
+  which opens the quote maker with the customer filled in. When that quote is saved or downloaded, the lead gets the quote number and amount, a
+  "Quote sent" entry, and moves to Quote sent if it was at an earlier stage.
+- **Daily log:** Working / OFF / Leave / Half day, login and logout time, calls, new leads, follow-ups, quotes, site visits, bookings and booking
+  value. Each number shows what the app itself counted that day ("From the app") and one tap fills them in. Below it, the week grid
+  (metrics down the side, days across, like the paper sheet) and the whole team for that day.
+- **Reports:** for the last 7 days, this month, 30 days or all time: new leads, calls, visits, quotes and value, won and value, the open pipeline
+  by stage with quoted value, leads by source and service, lost reasons, a team table, and a "needs attention" list.
+- Works with a weak signal: anything saved offline waits on the phone ("waiting to send") and goes to the sheet when the connection is back.
+  A new phone number is checked against every lead before it is added.
+
+Back-end actions in `google-sheet/Code.gs`: `salesData`, `saveLead`, `addActivity`, `saveLog`, `getQuote`, `deleteLead`, all checked with the team key.
+
 ## Product photos in the quote
 
 The full estimate PDF lists every fixture and fitting in a table with item, quantity, model, code and a **photo**
@@ -157,7 +182,10 @@ Put the worker URL in the section setting **AI advisor URL** (or `data-ai-endpoi
 
 ```bash
 node tools/test_engine.cjs
+node tools/test_sales.cjs   # runs the real Code.gs against tools/gas-mock.cjs (an in-memory Google Sheet)
 ```
+
+`node tools/gas-mock.cjs 8787 seed.json` serves the same mock as a local web app for trying the page without the real sheet.
 
 The tests cover:
 - every brand × tier

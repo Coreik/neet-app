@@ -137,7 +137,9 @@
         brands: E.brandMix(st, this.catalog).map(function (m) { return m.brand + " x" + m.count; }).join(", ") + (multi ? " (" + q.bathrooms.length + " bathrooms)" : ""),
         sections: allSecs,
         totals: q.totals, estimated: q.flags.estimated, lines: lines, state: st,
+        leadId: st.leadId || "", user: (load("cbs-me-v1") || {}).name || "",
       },
+      key: (load("cbs-me-v1") || {}).key || this.sheet.key || "",
     };
   };
 
@@ -147,9 +149,45 @@
     this.sheetBusy = "Saving quote\u2026"; if (!silent) this.render();
     this.sheetCall(this.quotePayload()).then(function (res) {
       if (!res || !res.ok) throw new Error((res && res.error) || "not saved");
-      self.lastSaved = "Quote " + self.state.quoteNo + (res.updated ? " updated" : " saved") + " in Google Sheet";
+      self.lastSaved = "Quote " + self.state.quoteNo + (res.updated ? " updated" : " saved") + " in Google Sheet" + (res.leadId ? " \u00B7 added to lead " + res.leadId : "");
+      if (res.leadId && !self.state.leadId) { self.state.leadId = res.leadId; self.persist(); }
+      if (CBQ.sales) CBQ.sales.refresh(true); // the lead now shows this quote
     }).catch(function (err) { self.lastSaved = "Not saved to Google Sheet: " + err.message; })
       .then(function () { self.sheetBusy = null; self.render(); });
+  };
+
+  // ---------- links from the sales tool ----------
+  App.prototype.freshState = function () {
+    var st = this.state, keep = { rateOverrides: st.rateOverrides, settings: st.settings };
+    this.state = E.newState(this.catalog, this.cfg, { brand: st.baseBrand, pkg: st.basePkg });
+    Object.assign(this.state, keep);
+    this.state.quoteNo = quoteNo(this.cfg);
+    this.tab = "build"; this.armed = null; this.lastSaved = null;
+  };
+  App.prototype.startForLead = function (lead) {
+    this.freshState();
+    var c = this.state.client;
+    c.name = lead.name || ""; c.phone = lead.phone || ""; c.email = lead.email || ""; c.address = lead.address || "";
+    this.state.leadId = lead.id; this.state.leadName = lead.name || lead.phone || lead.id;
+    this.persist(); this.render();
+  };
+  App.prototype.openQuoteState = function (state, leadId) {
+    if (!state || !state.fixtures) throw new Error("This quote has no saved details");
+    var keep = { rateOverrides: this.state.rateOverrides, settings: this.state.settings };
+    this.state = E.migrate(state);
+    if (!this.state.rateOverrides) this.state.rateOverrides = keep.rateOverrides;
+    if (!this.state.settings) this.state.settings = keep.settings;
+    if (leadId && !this.state.leadId) this.state.leadId = leadId;
+    if (this.state.leadId && !this.state.leadName) this.state.leadName = (this.state.client && this.state.client.name) || this.state.leadId;
+    this.tab = "build"; this.lastSaved = null;
+    this.persist(); this.render();
+  };
+  App.prototype.leadBar = function () {
+    var st = this.state;
+    if (!st.leadId || this.mode !== "admin") return "";
+    return '<div class="cbq-leadbar">For lead <b>' + esc(st.leadId) + "</b> " + esc(st.leadName || "") +
+      (CBQ.sales ? ' <button type="button" class="cbq-btn link" data-act="back-to-lead">\u2190 Back to lead</button>' : "") +
+      ' <button type="button" class="cbq-btn link" data-act="unlink-lead">Not for this lead</button></div>';
   };
 
   App.prototype.pushRates = function () {
@@ -357,12 +395,15 @@
       var ov = document.getElementById("cbq-pdf-overlay"); if (ov) ov.remove(); return;
     } else if (act === "new-quote") {
       if (!this.confirmTwice(act)) return;
-      var keep = { rateOverrides: st.rateOverrides, settings: st.settings };
-      this.state = E.newState(this.catalog, this.cfg, { brand: st.baseBrand, pkg: st.basePkg });
-      Object.assign(this.state, keep);
-      this.state.quoteNo = quoteNo(this.cfg);
-      this.tab = "build";
+      this.freshState();
       try { g.scrollTo(0, 0); } catch (e) { /* ignore */ }
+    } else if (act === "back-to-lead") {
+      var lid = st.leadId;
+      if (CBQ.shell) CBQ.shell.show("sales");
+      if (CBQ.sales) CBQ.sales.openLead(lid);
+      return;
+    } else if (act === "unlink-lead") {
+      delete st.leadId; delete st.leadName;
     } else if (act === "export-rates") {
       var data = { rateOverrides: st.rateOverrides, settings: st.settings };
       download("cbq-rates.js",
@@ -443,7 +484,7 @@
       lines.push("");
     });
     q.projectSections.forEach(add);
-    lines.push("", "Grand total incl. GST: Rs " + E.inr(q.totals.grand), "Notes: " + (c.notes || "-"));
+    lines.push("", "Grand total: Rs " + E.inr(q.totals.grand), "Notes: " + (c.notes || "-"));
     form.querySelector("[name='contact[name]']").value = c.name;
     form.querySelector("[name='contact[email]']").value = c.email;
     form.querySelector("[name='contact[phone]']").value = c.phone;
@@ -467,7 +508,7 @@
       '<div class="cbq-qno">Quote <b>' + esc(st.quoteNo) + '</b>' + (admin ? ' <span class="cbq-badge">Admin</span>' : "") +
       ' <button type="button" class="cbq-btn cbq-newq' + (this.armed === "new-quote" ? " armed" : "") + '" data-act="new-quote">' + this.label("new-quote", "+ New quote", "Click again to clear and start fresh") + "</button>" +
       '</div></header>' +
-      this.bathBar(q) + '<nav class="cbq-tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-arg="' + t[0] + '" class="' + (this.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }, this).join("") + "</nav>" +
+      this.leadBar() + this.bathBar(q) + '<nav class="cbq-tabs">' + tabs.map(function (t) { return '<button data-act="tab" data-arg="' + t[0] + '" class="' + (this.tab === t[0] ? "on" : "") + '">' + t[1] + "</button>"; }, this).join("") + "</nav>" +
       '<div class="cbq-body"><main class="cbq-main">' + this["tab_" + this.tab](q) + "</main>" + this.summary(q) + "</div></div>";
     this.root.innerHTML = html;
     if (focusKey) {

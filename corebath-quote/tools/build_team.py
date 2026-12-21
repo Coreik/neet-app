@@ -21,7 +21,7 @@ shutil.copytree(root / "assets", out / "assets")
 html = (root / "index.html").read_text()
 html = html.replace('data-mode="admin" data-brand="Jaquar" data-package="signature"',
                     'data-mode="admin" data-brand="Jaquar" data-package="signature" data-sheet-url="%s"' % url)
-html = html.replace('<title>CoreBath Quotation Builder</title>', '''<title>CoreBath Quotation Builder</title>
+html = html.replace('<title>CoreBath Sales & Quotes</title>', '''<title>CoreBath Sales & Quotes</title>
   <meta name="theme-color" content="#0e4c52">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="CoreBath Quote">

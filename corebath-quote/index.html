@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CoreBath Quotation Builder</title>
+  <title>CoreBath Sales & Quotes</title>
   <link rel="stylesheet" href="assets/cbq.css">
   <style>html, body { margin: 0; background: #fff; } @media (prefers-color-scheme: dark) { html, body { background: #12191c; } }</style>
 </head>
@@ -13,6 +13,7 @@
     data-mode="customer" : what shoppers see on corebath.in (open index.html?mode=customer to preview).
     data-ai-endpoint     : optional URL of ai/worker.js once deployed.
   -->
+  <div id="corebath-sales"></div>
   <div id="corebath-quote" data-mode="admin" data-brand="Jaquar" data-package="signature"></div>
   <script>
     if (/[?&]mode=customer/.test(location.search)) document.getElementById("corebath-quote").setAttribute("data-mode", "customer");
@@ -26,5 +27,6 @@
   <script src="assets/cbq-engine.js"></script>
   <script src="assets/cbq-pdf.js"></script>
   <script src="assets/cbq-app.js"></script>
+  <script src="assets/cbq-sales.js"></script>
 </body>
 </html>
